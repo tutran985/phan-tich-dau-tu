@@ -7,8 +7,8 @@ voter / consistency-gate / CoVe layer như v1.
 
 M1 chia thành 6 sub-task (xem CLAUDE.md "Quy trình làm việc"):
   - M1a: leaf models (RiskComponent, Scenario, PeerEntry) ✅
-  - M1b: composite models (RiskAssessment, ScenarioSet, QualityScores) ← HIỆN TẠI
-  - M1c: thesis + recommendation + valuation
+  - M1b: composite models (RiskAssessment, ScenarioSet, QualityScores) ✅
+  - M1c: thesis + recommendation + valuation ← HIỆN TẠI
   - M1d: peer + disclosure
   - M1e: FinalReport top-level + 2 hard validator
   - M1f: tests Hypothesis trong tests/test_schema.py
@@ -32,6 +32,18 @@ RiskComponentName = Literal[
     "Technical_Flow",  # technical stage + dòng tiền (foreign / prop)
     "Macro_Industry",  # macro + ngành (CPI, lãi suất, commodity)
 ]
+
+# 5 hành động khuyến nghị. ABSTAIN khi LLM không đủ dữ liệu / fail Tier 1.
+ActionLiteral = Literal["BUY", "HOLD", "SELL", "AVOID", "ABSTAIN"]
+
+# Vị trí giá hiện tại so với buy_zone. N/A khi AVOID/ABSTAIN (không có zone).
+PositionTypeLiteral = Literal["BUY_ZONE", "IN_ZONE", "ABOVE_ZONE", "N/A"]
+
+# Khung thời gian nắm giữ dự kiến.
+TimeframeLiteral = Literal["1-3M", "3-6M", "6-12M", "12M+"]
+
+# Phương pháp định giá. Triangulated = trung bình có trọng số DCF + Multiples.
+ValuationMethod = Literal["DCF", "Multiples", "DDM", "Triangulated"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -237,3 +249,218 @@ class QualityScores(BaseModel):
         default_factory=list,
         description="Danh sách red flag phát hiện (vd 'DSO tăng 60% YoY 3 quý liên tiếp').",
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Thesis + Recommendation + Valuation (M1c) — trái tim báo cáo
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class InvestmentThesis(BaseModel):
+    """Luận điểm đầu tư cốt lõi: định giá sai, catalyst, invalidation, lợi thế."""
+
+    mispricing_gap: str = Field(
+        ...,
+        description=(
+            "Lý do thị trường định giá sai. Format gợi ý: 'Thị trường định giá X "
+            "ở P/E A vì... nhưng đáng P/E B bởi...'. Tối thiểu 2 lý do (≥2 'vì')."
+        ),
+    )
+    catalysts: list[str] = Field(
+        ...,
+        min_length=2,
+        description="Catalyst với thời điểm cụ thể (vd 'Petronas ký Q3/2026'). ≥2.",
+    )
+    invalidation_triggers: list[str] = Field(
+        ...,
+        min_length=2,
+        description=(
+            "Điều kiện invalidate thesis với ngưỡng số (vd 'EPS Q2 < 1200 VND'). ≥2."
+        ),
+    )
+    moat: str = Field(
+        ...,
+        description="Lợi thế cạnh tranh 1-2 câu (brand, scale, switching cost, ...).",
+    )
+
+
+class StockRecommendation(BaseModel):
+    """Action + zones + thesis. Trái tim báo cáo, output cốt lõi của agent."""
+
+    ticker: str = Field(..., description="Mã cổ phiếu VN (vd 'FPT', 'HSG').")
+    action: ActionLiteral = Field(..., description="Hành động khuyến nghị.")
+    confidence: int = Field(
+        ...,
+        ge=1,
+        le=10,
+        description="Độ tin cậy quyết định 1-10. 10 = rất chắc.",
+    )
+    position_size_pct: float = Field(
+        ...,
+        ge=0,
+        le=25,
+        description=(
+            "Tỷ trọng đề xuất trên tổng vốn (%). 0 cho HOLD/AVOID/ABSTAIN, "
+            "≤25 cho BUY (cap an toàn)."
+        ),
+    )
+
+    # Price zones — None khi action ∈ {AVOID, ABSTAIN} (validator C bắt)
+    buy_zone_low: float | None = Field(
+        None, gt=0, description="Giá vào thấp (VND). None nếu AVOID/ABSTAIN."
+    )
+    buy_zone_high: float | None = Field(
+        None, gt=0, description="Giá vào cao (VND). None nếu AVOID/ABSTAIN."
+    )
+    sell_target: float | None = Field(
+        None, gt=0, description="Giá chốt lời mục tiêu (VND). None nếu AVOID/ABSTAIN."
+    )
+    stop_loss: float | None = Field(
+        None, gt=0, description="Giá cắt lỗ (VND). None nếu AVOID/ABSTAIN."
+    )
+
+    # Position management
+    position_type: PositionTypeLiteral = Field(
+        ...,
+        description=(
+            "BUY_ZONE = giá hiện tại trong vùng mua, IN_ZONE = chạm zone, "
+            "ABOVE_ZONE = đã vượt zone, N/A nếu AVOID/ABSTAIN."
+        ),
+    )
+    timeframe: TimeframeLiteral = Field(
+        ..., description="Khung thời gian dự kiến nắm giữ."
+    )
+    risk_reward_ratio: float | None = Field(
+        None,
+        gt=0,
+        description=(
+            "(sell_target - entry) / (entry - stop_loss). ≥2.5 cho BUY, "
+            "None cho AVOID/ABSTAIN."
+        ),
+    )
+
+    # Thesis + reasoning
+    thesis: InvestmentThesis = Field(..., description="Luận điểm đầu tư chi tiết.")
+    reasoning: str = Field(
+        ...,
+        description="Tóm tắt 3-5 câu vì sao chốt action này (Vietnamese narrative).",
+    )
+
+    @model_validator(mode="after")
+    def check_zones_monotonic(self) -> "StockRecommendation":
+        """Hard invariant DESIGN §3 #1: BUY → stop_loss < buy_zone_low ≤ buy_zone_high < sell_target.
+
+        Nếu sai monotonic, semantic giao dịch vô nghĩa (vd stop_loss đặt trên
+        buy_zone → cắt lỗ trước khi mua). Validator chỉ check khi action=BUY;
+        action khác (HOLD/SELL/AVOID/ABSTAIN) không bắt buộc đủ 4 zones tại
+        validator này (validator C lo phần AVOID/ABSTAIN).
+        """
+        if self.action != "BUY":
+            return self
+
+        sl = self.stop_loss
+        bl = self.buy_zone_low
+        bh = self.buy_zone_high
+        st = self.sell_target
+
+        if sl is None or bl is None or bh is None or st is None:
+            raise ValueError(
+                f"BUY yêu cầu đủ 4 zones (stop_loss, buy_zone_low, buy_zone_high, "
+                f"sell_target), nhận: stop={sl}, buy_low={bl}, buy_high={bh}, sell={st}"
+            )
+
+        if not (sl < bl <= bh < st):
+            raise ValueError(
+                f"BUY zones phải monotonic stop_loss < buy_zone_low ≤ buy_zone_high "
+                f"< sell_target. Nhận: stop={sl}, buy_low={bl}, buy_high={bh}, sell={st}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_buy_rr_ratio(self) -> "StockRecommendation":
+        """BUY phải có risk_reward_ratio ≥ 2.5 (DESIGN §3 spec).
+
+        Nếu R:R < 2.5, kỳ vọng lợi nhuận không bù risk → không đáng vào lệnh.
+        Tool M3 compute_position_sizing cũng yêu cầu R:R ≥ 2.5 để tính tier
+        prices. Bắt ở schema → fail fast trước khi vào pipeline downstream.
+        """
+        if self.action != "BUY":
+            return self
+        if self.risk_reward_ratio is None:
+            raise ValueError("BUY yêu cầu risk_reward_ratio (≥2.5), nhận None.")
+        if self.risk_reward_ratio < 2.5:
+            raise ValueError(
+                f"BUY yêu cầu risk_reward_ratio ≥ 2.5, nhận {self.risk_reward_ratio}."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_abstain_zones_none(self) -> "StockRecommendation":
+        """AVOID/ABSTAIN: tất cả 4 zones = None, position_type = N/A.
+
+        Structural consistency — nếu LLM nói "ABSTAIN" (không có quan điểm) mà
+        vẫn submit zones, có nghĩa LLM mâu thuẫn nội bộ. Buộc sạch để
+        downstream (M5 narrative, M6 notify) không gen text sai.
+        """
+        if self.action not in {"AVOID", "ABSTAIN"}:
+            return self
+
+        zones = (self.stop_loss, self.buy_zone_low, self.buy_zone_high, self.sell_target)
+        if any(z is not None for z in zones):
+            raise ValueError(
+                f"action={self.action} yêu cầu tất cả zones = None, nhận: {zones}"
+            )
+        if self.position_type != "N/A":
+            raise ValueError(
+                f"action={self.action} yêu cầu position_type='N/A', "
+                f"nhận: '{self.position_type}'"
+            )
+        return self
+
+
+class ValuationData(BaseModel):
+    """DCF / Multiples / DDM triangulation. Optional ở FinalReport (None khi AVOID/ABSTAIN)."""
+
+    fair_value: float = Field(
+        ..., gt=0, description="Giá hợp lý theo method (VND/cổ phiếu)."
+    )
+    method: ValuationMethod = Field(
+        ...,
+        description="Phương pháp định giá. Triangulated = trung bình có trọng số DCF + Multiples.",
+    )
+    upside_pct: float = Field(
+        ...,
+        description=(
+            "(fair_value - current_price) / current_price * 100. "
+            "Có thể âm (overvalued)."
+        ),
+    )
+    confidence_interval: tuple[float, float] | None = Field(
+        None,
+        description="Khoảng tin cậy giá hợp lý (low, high). None nếu method không hỗ trợ.",
+    )
+    assumptions: dict = Field(
+        ...,
+        description=(
+            "Giả định chính theo method (vd DCF: {'wacc': 0.12, 'growth': 0.05, "
+            "'terminal_g': 0.03}). Schema không enforce key — method-dependent."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def check_ci_ordered(self) -> "ValuationData":
+        """confidence_interval (low, high): low > 0 và low ≤ high (math sanity).
+
+        LLM có thể submit (90, 80) thay vì (80, 90) — bắt sớm để M5 narrative
+        không in 'khoảng [90; 80]' (vô nghĩa).
+        """
+        if self.confidence_interval is None:
+            return self
+        low, high = self.confidence_interval
+        if low <= 0:
+            raise ValueError(f"confidence_interval low ({low}) phải > 0.")
+        if low > high:
+            raise ValueError(
+                f"confidence_interval low ({low}) phải ≤ high ({high})."
+            )
+        return self
