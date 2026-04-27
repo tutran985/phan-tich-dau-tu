@@ -78,7 +78,8 @@ class Scenario(BaseModel):
     )
     triggers: list[str] = Field(
         ...,
-        description="Sự kiện cần xảy ra để kịch bản diễn biến.",
+        min_length=1,
+        description="Sự kiện cần xảy ra để kịch bản diễn biến (≥1, không cho rỗng).",
     )
 
 
@@ -155,6 +156,23 @@ class RiskAssessment(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def check_components_unique_names(self) -> "RiskAssessment":
+        """5 component phải có name distinct, đủ 5 chiều risk.
+
+        Nếu không check, LLM có thể submit 5x cùng 1 name (vd Quality x5)
+        → schema pass nhưng semantic vô nghĩa, thiếu 4 chiều risk còn lại.
+        Kết hợp với min_length/max_length=5 + Literal 5 giá trị → pigeonhole
+        → buộc phải đủ {Quality, Leverage, Growth, Technical_Flow, Macro_Industry}.
+        """
+        names = [c.name for c in self.components]
+        if len(set(names)) != 5:
+            raise ValueError(
+                f"5 component phải có name distinct, nhận: {names}. "
+                f"Yêu cầu đủ Quality / Leverage / Growth / Technical_Flow / Macro_Industry."
+            )
+        return self
+
 
 class ScenarioSet(BaseModel):
     """Bộ 3 kịch bản Bull/Base/Bear + giá mục tiêu trọng số xác suất."""
@@ -170,6 +188,23 @@ class ScenarioSet(BaseModel):
             "Σ scenario.probability × scenario.target_price."
         ),
     )
+
+    @model_validator(mode="after")
+    def check_probability_sum(self) -> "ScenarioSet":
+        """Hard math invariant: Bull + Base + Bear xác suất = 1.0 ± 0.02.
+
+        Nếu không check, LLM có thể submit Bull=0.1, Base=0.2, Bear=0.2
+        (tổng 0.5) → prob_weighted_tp tính ra vô nghĩa, sai phía sau (M5 agent
+        report, M7 reviewer chấm tiêu chí #9 'scenario probability hợp lý').
+        Tolerance ±0.02 dành cho float rounding, không phải LLM 'chém'.
+        """
+        total = self.bull.probability + self.base.probability + self.bear.probability
+        if abs(total - 1.0) > 0.02:
+            raise ValueError(
+                f"Σ bull+base+bear probability = {total:.3f}, phải = 1.0 ±0.02. "
+                f"prob_weighted_tp sẽ vô nghĩa nếu tổng ≠ 1."
+            )
+        return self
 
 
 class QualityScores(BaseModel):
