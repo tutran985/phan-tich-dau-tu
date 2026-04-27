@@ -6,8 +6,8 @@ invariant trên FinalReport) — Opus 4.7 thinking đủ coherent, không cần
 voter / consistency-gate / CoVe layer như v1.
 
 M1 chia thành 6 sub-task (xem CLAUDE.md "Quy trình làm việc"):
-  - M1a: leaf models (RiskComponent, Scenario, PeerEntry) ← FILE NÀY HIỆN TẠI
-  - M1b: composite models (RiskAssessment, ScenarioSet, QualityScores)
+  - M1a: leaf models (RiskComponent, Scenario, PeerEntry) ✅
+  - M1b: composite models (RiskAssessment, ScenarioSet, QualityScores) ← HIỆN TẠI
   - M1c: thesis + recommendation + valuation
   - M1d: peer + disclosure
   - M1e: FinalReport top-level + 2 hard validator
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Type aliases — Literal dùng chung cho các enum-like field
@@ -108,4 +108,97 @@ class PeerEntry(BaseModel):
     mcap: float | None = Field(
         None,
         description="Vốn hoá thị trường (tỷ VND). None nếu không lấy được.",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Composite models — chứa list / nest của leaf models (M1a)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class RiskAssessment(BaseModel):
+    """Đánh giá risk: tổng 0-100 + 5 component breakdown + top risks chính."""
+
+    risk_score: int = Field(
+        ...,
+        ge=0,
+        le=100,
+        description="Tổng điểm risk 0-100. 0 = an toàn, 100 = rủi ro cực cao.",
+    )
+    components: list[RiskComponent] = Field(
+        ...,
+        min_length=5,
+        max_length=5,
+        description=(
+            "Đúng 5 component, mỗi component 1 trong 5 name cố định "
+            "(Quality / Leverage / Growth / Technical_Flow / Macro_Industry)."
+        ),
+    )
+    top_risks: list[str] = Field(
+        ...,
+        description="Danh sách rủi ro chính, mỗi item 1 câu cụ thể (có ngưỡng số).",
+    )
+
+    @model_validator(mode="after")
+    def check_components_sum(self) -> "RiskAssessment":
+        """Hard invariant DESIGN §3 #2: Σ component.score ≈ risk_score (tolerance ±2).
+
+        Tolerance ±2 cho phép LLM rounding khi chấm từng component rồi cộng.
+        Drift > 2 → LLM coherence break, raise để fail fast (no silent retry).
+        """
+        total = sum(c.score for c in self.components)
+        drift = total - self.risk_score
+        if abs(drift) > 2:
+            raise ValueError(
+                f"Σ components.score = {total} không khớp risk_score = "
+                f"{self.risk_score} (drift = {drift}, cho phép tối đa ±2)."
+            )
+        return self
+
+
+class ScenarioSet(BaseModel):
+    """Bộ 3 kịch bản Bull/Base/Bear + giá mục tiêu trọng số xác suất."""
+
+    bull: Scenario = Field(..., description="Kịch bản tốt — giá vượt target.")
+    base: Scenario = Field(..., description="Kịch bản trung tính — giá theo CTCK consensus.")
+    bear: Scenario = Field(..., description="Kịch bản xấu — giá rớt về stop_loss.")
+    prob_weighted_tp: float = Field(
+        ...,
+        gt=0,
+        description=(
+            "Giá mục tiêu trọng số xác suất = "
+            "Σ scenario.probability × scenario.target_price."
+        ),
+    )
+
+
+class QualityScores(BaseModel):
+    """4 quality score truyền thống + danh sách red flag.
+
+    Tất cả 4 score Optional vì banking sector skip nhiều score (vd Sloan
+    accruals không apply cho bank do cấu trúc BCTC khác). Banking dùng
+    NIM / NPL / CAR thay thế ở narrative khác.
+    """
+
+    piotroski_f: int | None = Field(
+        None,
+        ge=0,
+        le=9,
+        description="Piotroski F-Score 0-9. ≥7 = chất lượng tốt. None nếu sector không apply.",
+    )
+    beneish_m: float | None = Field(
+        None,
+        description="Beneish M-Score. < -2.22 = an toàn, > -1.78 = nghi gian lận EPS.",
+    )
+    sloan_accruals_pct: float | None = Field(
+        None,
+        description="Sloan accruals (%). > 10% = chất lượng EPS thấp (nhiều accrual ảo).",
+    )
+    altman_z: float | None = Field(
+        None,
+        description="Altman Z-Score. > 3 = an toàn, 1.8-3 = grey, < 1.8 = nguy cơ phá sản.",
+    )
+    red_flags: list[str] = Field(
+        default_factory=list,
+        description="Danh sách red flag phát hiện (vd 'DSO tăng 60% YoY 3 quý liên tiếp').",
     )
