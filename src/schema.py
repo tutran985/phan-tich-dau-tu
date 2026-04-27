@@ -8,8 +8,8 @@ voter / consistency-gate / CoVe layer như v1.
 M1 chia thành 6 sub-task (xem CLAUDE.md "Quy trình làm việc"):
   - M1a: leaf models (RiskComponent, Scenario, PeerEntry) ✅
   - M1b: composite models (RiskAssessment, ScenarioSet, QualityScores) ✅
-  - M1c: thesis + recommendation + valuation ← HIỆN TẠI
-  - M1d: peer + disclosure
+  - M1c: thesis + recommendation + valuation ✅
+  - M1d: peer + disclosure ← HIỆN TẠI
   - M1e: FinalReport top-level + 2 hard validator
   - M1f: tests Hypothesis trong tests/test_schema.py
 """
@@ -464,3 +464,96 @@ class ValuationData(BaseModel):
                 f"confidence_interval low ({low}) phải ≤ high ({high})."
             )
         return self
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Peer + Disclosure (M1d)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class PeerComparison(BaseModel):
+    """So sánh ticker với 2-15 peer cùng industry — context chấm tiêu chí #8.
+
+    Diverge khỏi DESIGN §3: bỏ field `peer_count` (redundant với len(peers)).
+    Code downstream dùng `len(comparison.peers)` thay vì `comparison.peer_count`.
+    """
+
+    industry_level2: str = Field(
+        ...,
+        description="Phân ngành cấp 2 từ tool get_peers (vd 'Steel & Iron').",
+    )
+    industry_level3: str | None = Field(
+        None,
+        description="Phân ngành cấp 3 chi tiết (vd 'Steel - Galvanized'). None nếu không có.",
+    )
+    peers: list[PeerEntry] = Field(
+        ...,
+        min_length=2,
+        max_length=15,
+        description=(
+            "Danh sách peer hiển thị (2-15). DESIGN §3 spec 5-10 peer — "
+            "schema nới 2-15 cho industry ít/nhiều peer."
+        ),
+    )
+    industry_avg: dict = Field(
+        default_factory=dict,
+        description=(
+            "Trung bình industry (vd {'pe': 12.5, 'pb': 1.8, 'roe': 15.0}). "
+            "Banking dùng key NIM/NPL/CAR thay PE/PB — schema không enforce key."
+        ),
+    )
+    industry_median: dict = Field(
+        default_factory=dict,
+        description="Median industry (cùng key với industry_avg).",
+    )
+
+
+class Disclosure(BaseModel):
+    """8 field metadata báo cáo, populate sau khi LLM xong (M6 post/disclosure.py).
+
+    LLM KHÔNG gen 8 field này — Python populate deterministic từ:
+      - report_date / ticker: input args
+      - industry_bucket: detect từ peers industry → match keyword
+      - data_sources: aggregate từ ToolResult.source của 10 Tier 1 tool
+      - model_used: từ config (vd 'claude-opus-4-7')
+      - cost_usd: từ cost_logger.summary()
+      - duration_seconds: time.time() diff
+      - not_investment_advice: boilerplate VN cố định
+    """
+
+    report_date: str = Field(
+        ...,
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+        description="Ngày báo cáo, ISO format YYYY-MM-DD (vd '2026-04-27').",
+    )
+    ticker: str = Field(
+        ...,
+        description="Mã (validator M1e check khớp recommendation.ticker).",
+    )
+    industry_bucket: str = Field(
+        ...,
+        description="Bucket industry detect từ peers (vd 'steel', 'bank', 'tech', 'generic').",
+    )
+    data_sources: list[str] = Field(
+        ...,
+        min_length=1,
+        description="Nguồn dữ liệu tool sử dụng (vd ['VNDIRECT', 'NSO', 'Tavily']).",
+    )
+    model_used: str = Field(
+        ...,
+        description="Model + version (vd 'claude-opus-4-7').",
+    )
+    cost_usd: float = Field(
+        ...,
+        ge=0,
+        description="Tổng chi phí $/run từ token usage_metadata (Phase 1 only).",
+    )
+    duration_seconds: int = Field(
+        ...,
+        ge=0,
+        description="Wall-clock time từ start analyze(ticker) đến save JSON.",
+    )
+    not_investment_advice: str = Field(
+        ...,
+        description="Boilerplate disclaimer Vietnamese (vd 'Báo cáo không phải khuyến nghị đầu tư...').",
+    )

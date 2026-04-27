@@ -126,6 +126,7 @@ Anh muốn review chi tiết từng phần code, **không vibe coding**. Áp d�
 5. **Giải thích mục đích trước/sau mỗi task hoặc plan** (BẮT BUỘC):
    - **Trước khi propose breakdown** (M{n}a/b/c…): viết 1 đoạn ngắn trả lời 4 câu — (a) **Làm gì?** (b) **Mục đích gì?** (c) **Kết quả được gì?** (d) **Tại sao chọn approach này?**
    - **Sau mỗi sub-task**: trong message "M{n}{x} xong, anh review" PHẢI có dòng "**Kết quả**: anh giờ làm được X mà trước M{n}{x} chưa làm được."
+   - **Khi raise issue / question / decision** cho anh: PHẢI giải thích đầy đủ ngay lần đầu — (a) Vấn đề là gì? (b) Tại sao lại là vấn đề (concrete bug case + demo)? (c) 2-3 option fix với trade-off rõ? (d) Em đề xuất gì + lý do? **Không** flag issue 1-2 dòng rồi đợi anh hỏi lại "vấn đề là gì". Anh là leader bận, round-trip tốn thời gian.
    - **Khi anh hỏi mở** ("task này là gì", "tại sao làm", "không hiểu"): KHÔNG trả lời vội — viết lại có cấu trúc 4 câu hỏi trên + **demo concrete bắt buộc** (JSON mock, code snippet, ASCII diagram, table input/output, happy path + fail case).
    - **Khái niệm mới** (LOC, Pydantic validator, tool use, ...): giải thích bằng ngôn ngữ phổ thông + analogy + ví dụ. Không ném jargon thẳng.
 
