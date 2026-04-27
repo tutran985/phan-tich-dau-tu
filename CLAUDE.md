@@ -123,8 +123,13 @@ Anh muốn review chi tiết từng phần code, **không vibe coding**. Áp d�
 2. **Dừng giữa sub-task để anh review**: sau mỗi sub-task, DỪNG và text `"M{n}{x} xong, anh review trước khi em sang M{n}{y}"`. CHỜ anh OK rồi mới làm tiếp. Không bao giờ ship multiple sub-task trong 1 message khi anh chưa OK từng cái.
 3. **Comment + docstring 100% tiếng Việt**: mọi `"""docstring"""`, `# comment`, error message inline (vd `raise ValueError("...")`) đều tiếng Việt. Tên hàm/biến/class/constant giữ English (snake_case/PascalCase/UPPER_SNAKE).
 4. **Nếu sub-task >150 LOC**: tự chia nhỏ thêm thay vì commit hết một lần. Code ít, review kỹ.
+5. **Giải thích mục đích trước/sau mỗi task hoặc plan** (BẮT BUỘC):
+   - **Trước khi propose breakdown** (M{n}a/b/c…): viết 1 đoạn ngắn trả lời 4 câu — (a) **Làm gì?** (b) **Mục đích gì?** (c) **Kết quả được gì?** (d) **Tại sao chọn approach này?**
+   - **Sau mỗi sub-task**: trong message "M{n}{x} xong, anh review" PHẢI có dòng "**Kết quả**: anh giờ làm được X mà trước M{n}{x} chưa làm được."
+   - **Khi anh hỏi mở** ("task này là gì", "tại sao làm", "không hiểu"): KHÔNG trả lời vội — viết lại có cấu trúc 4 câu hỏi trên + **demo concrete bắt buộc** (JSON mock, code snippet, ASCII diagram, table input/output, happy path + fail case).
+   - **Khái niệm mới** (LOC, Pydantic validator, tool use, ...): giải thích bằng ngôn ngữ phổ thông + analogy + ví dụ. Không ném jargon thẳng.
 
-**Lý do**: bài học từ v1 (`../ai_investment_agent/`) — phase 4-5 stack thêm layer mỗi cycle, code rác tích lũy nhanh hơn anh review nổi (self-runner -1.6pt vs Opus reviewer, cycle 2 regress -0.70pt). Workflow review-from-day-1 là phòng vệ cho v2.
+**Lý do**: bài học từ v1 (`../ai_investment_agent/`) — phase 4-5 stack thêm layer mỗi cycle, code rác tích lũy nhanh hơn anh review nổi (self-runner -1.6pt vs Opus reviewer, cycle 2 regress -0.70pt). Workflow review-from-day-1 + giải-thích-mục-đích-trước là 2 phòng vệ chính cho v2.
 
 ## Testing
 
