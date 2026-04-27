@@ -1,0 +1,24 @@
+# A/B test ticker set — 5 archetype × 3 ticker
+archetypes:
+  STEEL_LIKE:
+    - HPG
+    - HSG
+    - NKG
+  BANK_LIKE:
+    - VCB
+    - TCB
+    - STB
+  TECH_LIKE:
+    - FPT
+    - CMG
+    - ELC
+  CONGLOMERATE_LIKE:
+    - MSN
+    - VIC
+    - GEX
+  SMALL_CAP_LIKE:
+    - DGW
+    - YEG
+    - FRT
+
+runs_per_ticker: 2  # đo self-consistency
